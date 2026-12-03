@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,7 +40,6 @@ import (
 	"golang.org/x/image/draw"
 	"google.golang.org/protobuf/proto"
 	"maunium.net/go/mautrix/bridgev2"
-	"maunium.net/go/mautrix/bridgev2/bridgeconfig"
 	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/event"
@@ -104,13 +104,15 @@ func isRelayedSticker(msg *bridgev2.MatrixMessage) bool {
 	return msg.OrigSender != nil && msg.Event.Content.Raw != nil && !hasMsgType && msg.Content.MsgType == event.MsgImage
 }
 
-// withOwnerRelayHeader formats messages from the login owner with the relay
-// templates in portals that have a relay, so the WhatsApp side sees who
-// answered just like it does for relayed team members.
-func withOwnerRelayHeader(relay *bridgeconfig.RelayConfig, portal *bridgev2.Portal, origSender *bridgev2.OrigSender, evt *event.Event, content *event.MessageEventContent) (*event.MessageEventContent, error) {
-	if origSender != nil || portal.Relay == nil || evt.Type != event.EventMessage {
+// withOwnerRelayHeader formats messages from the owner of a login listed in
+// relay_header_logins with the relay templates in portals that have a relay, so
+// the WhatsApp side sees who answered just like it does for relayed team members.
+func (wa *WhatsAppClient) withOwnerRelayHeader(portal *bridgev2.Portal, origSender *bridgev2.OrigSender, evt *event.Event, content *event.MessageEventContent) (*event.MessageEventContent, error) {
+	if origSender != nil || portal.Relay == nil || evt.Type != event.EventMessage ||
+		!slices.Contains(wa.Main.Config.RelayHeaderLogins, string(wa.UserLogin.ID)) {
 		return content, nil
 	}
+	relay := &wa.Main.Bridge.Config.Relay
 	if _, ok := relay.MessageFormats[content.MsgType]; !ok {
 		return content, nil
 	}
@@ -123,7 +125,7 @@ func (wa *WhatsAppClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2
 	if isRelayedSticker(msg) {
 		msg.Event.Type = event.EventSticker
 	}
-	content, err := withOwnerRelayHeader(&wa.Main.Bridge.Config.Relay, msg.Portal, msg.OrigSender, msg.Event, msg.Content)
+	content, err := wa.withOwnerRelayHeader(msg.Portal, msg.OrigSender, msg.Event, msg.Content)
 	if err != nil {
 		return nil, fmt.Errorf("failed to format message for relaying: %w", err)
 	}
@@ -302,7 +304,7 @@ func (wa *WhatsAppClient) HandleMatrixEdit(ctx context.Context, edit *bridgev2.M
 		return fmt.Errorf("failed to parse portal ID: %w", err)
 	}
 
-	content, err := withOwnerRelayHeader(&wa.Main.Bridge.Config.Relay, edit.Portal, edit.OrigSender, edit.Event, edit.Content)
+	content, err := wa.withOwnerRelayHeader(edit.Portal, edit.OrigSender, edit.Event, edit.Content)
 	if err != nil {
 		return fmt.Errorf("failed to format edit for relaying: %w", err)
 	}

@@ -6,6 +6,8 @@ import (
 	"gopkg.in/yaml.v3"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/bridgeconfig"
+	"maunium.net/go/mautrix/bridgev2/database"
+	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/event"
 )
 
@@ -48,34 +50,46 @@ message_formats:
 	if err != nil {
 		t.Fatal(err)
 	}
+	client := func(loginID networkid.UserLoginID) *WhatsAppClient {
+		return &WhatsAppClient{
+			Main: &WhatsAppConnector{
+				Bridge: &bridgev2.Bridge{Config: &bridgeconfig.BridgeConfig{Relay: relay}},
+				Config: Config{RelayHeaderLogins: []string{"553198856461"}},
+			},
+			UserLogin: &bridgev2.UserLogin{UserLogin: &database.UserLogin{ID: loginID}},
+		}
+	}
+	company, personal := client("553198856461"), client("553192226233")
 	relayed := &bridgev2.Portal{Relay: &bridgev2.UserLogin{}}
 	textEvent := &event.Event{Type: event.EventMessage, Sender: "@denis:bessa.digital"}
 	text := func() *event.MessageEventContent {
 		return &event.MessageEventContent{MsgType: event.MsgText, Body: "Bom dia"}
 	}
 
-	got, err := withOwnerRelayHeader(&relay, relayed, nil, textEvent, text())
+	got, err := company.withOwnerRelayHeader(relayed, nil, textEvent, text())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Body != "**@denis**:\nBom dia" {
-		t.Errorf("owner in relayed portal: got body %q", got.Body)
+		t.Errorf("listed login in relayed portal: got body %q", got.Body)
 	}
 
 	unchanged := []struct {
 		name       string
+		client     *WhatsAppClient
 		portal     *bridgev2.Portal
 		origSender *bridgev2.OrigSender
 		evt        *event.Event
 		content    *event.MessageEventContent
 	}{
-		{"already relayed", relayed, &bridgev2.OrigSender{}, textEvent, text()},
-		{"portal without relay", &bridgev2.Portal{}, nil, textEvent, text()},
-		{"sticker", relayed, nil, &event.Event{Type: event.EventSticker}, &event.MessageEventContent{Body: "figurinha"}},
-		{"msgtype without format", relayed, nil, textEvent, &event.MessageEventContent{MsgType: event.MsgNotice, Body: "aviso"}},
+		{"login not listed", personal, relayed, nil, textEvent, text()},
+		{"already relayed", company, relayed, &bridgev2.OrigSender{}, textEvent, text()},
+		{"portal without relay", company, &bridgev2.Portal{}, nil, textEvent, text()},
+		{"sticker", company, relayed, nil, &event.Event{Type: event.EventSticker}, &event.MessageEventContent{Body: "figurinha"}},
+		{"msgtype without format", company, relayed, nil, textEvent, &event.MessageEventContent{MsgType: event.MsgNotice, Body: "aviso"}},
 	}
 	for _, c := range unchanged {
-		got, err := withOwnerRelayHeader(&relay, c.portal, c.origSender, c.evt, c.content)
+		got, err := c.client.withOwnerRelayHeader(c.portal, c.origSender, c.evt, c.content)
 		if err != nil || got != c.content {
 			t.Errorf("%s: want content unchanged, got %+v (err %v)", c.name, got, err)
 		}

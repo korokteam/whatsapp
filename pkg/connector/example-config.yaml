@@ -75,6 +75,8 @@ max_member_sync: -1
 # Lazily load avatars using direct media?
 # Global direct media must be enabled for this.
 lazy_avatars: false
+# Login IDs (phone numbers) whose owner's messages get the relay header in portals with a relay.
+relay_header_logins: []
 
 # Settings for converting animated stickers.
 animated_sticker:
