@@ -3,7 +3,9 @@ package connector
 import (
 	"testing"
 
+	"gopkg.in/yaml.v3"
 	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/bridgeconfig"
 	"maunium.net/go/mautrix/event"
 )
 
@@ -32,6 +34,50 @@ func TestIsRelayedSticker(t *testing.T) {
 	for _, c := range cases {
 		if got := isRelayedSticker(c.msg); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestWithOwnerRelayHeader(t *testing.T) {
+	var relay bridgeconfig.RelayConfig
+	err := yaml.Unmarshal([]byte(`
+enabled: true
+message_formats:
+  m.text: '<b>@{{ .Sender.UserID.Localpart }}</b>:<br>{{ .Message }}'
+`), &relay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relayed := &bridgev2.Portal{Relay: &bridgev2.UserLogin{}}
+	textEvent := &event.Event{Type: event.EventMessage, Sender: "@denis:bessa.digital"}
+	text := func() *event.MessageEventContent {
+		return &event.MessageEventContent{MsgType: event.MsgText, Body: "Bom dia"}
+	}
+
+	got, err := withOwnerRelayHeader(&relay, relayed, nil, textEvent, text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Body != "**@denis**:\nBom dia" {
+		t.Errorf("owner in relayed portal: got body %q", got.Body)
+	}
+
+	unchanged := []struct {
+		name       string
+		portal     *bridgev2.Portal
+		origSender *bridgev2.OrigSender
+		evt        *event.Event
+		content    *event.MessageEventContent
+	}{
+		{"already relayed", relayed, &bridgev2.OrigSender{}, textEvent, text()},
+		{"portal without relay", &bridgev2.Portal{}, nil, textEvent, text()},
+		{"sticker", relayed, nil, &event.Event{Type: event.EventSticker}, &event.MessageEventContent{Body: "figurinha"}},
+		{"msgtype without format", relayed, nil, textEvent, &event.MessageEventContent{MsgType: event.MsgNotice, Body: "aviso"}},
+	}
+	for _, c := range unchanged {
+		got, err := withOwnerRelayHeader(&relay, c.portal, c.origSender, c.evt, c.content)
+		if err != nil || got != c.content {
+			t.Errorf("%s: want content unchanged, got %+v (err %v)", c.name, got, err)
 		}
 	}
 }

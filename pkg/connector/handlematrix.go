@@ -39,6 +39,7 @@ import (
 	"golang.org/x/image/draw"
 	"google.golang.org/protobuf/proto"
 	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/bridgeconfig"
 	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/event"
@@ -103,13 +104,30 @@ func isRelayedSticker(msg *bridgev2.MatrixMessage) bool {
 	return msg.OrigSender != nil && msg.Event.Content.Raw != nil && !hasMsgType && msg.Content.MsgType == event.MsgImage
 }
 
+// withOwnerRelayHeader formats messages from the login owner with the relay
+// templates in portals that have a relay, so the WhatsApp side sees who
+// answered just like it does for relayed team members.
+func withOwnerRelayHeader(relay *bridgeconfig.RelayConfig, portal *bridgev2.Portal, origSender *bridgev2.OrigSender, evt *event.Event, content *event.MessageEventContent) (*event.MessageEventContent, error) {
+	if origSender != nil || portal.Relay == nil || evt.Type != event.EventMessage {
+		return content, nil
+	}
+	if _, ok := relay.MessageFormats[content.MsgType]; !ok {
+		return content, nil
+	}
+	return relay.FormatMessage(content, &bridgev2.OrigSender{UserID: evt.Sender})
+}
+
 func (wa *WhatsAppClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.MatrixMessage) (result *bridgev2.MatrixMessageResponse, retErr error) {
 	// WhatsApp stickers can't carry the relay caption, but sending them as a
 	// relayed image turns them into a JPEG that loses the transparency.
 	if isRelayedSticker(msg) {
 		msg.Event.Type = event.EventSticker
 	}
-	waMsg, req, err := wa.Main.MsgConv.ToWhatsApp(ctx, wa.Client, msg.Event, msg.Content, msg.ReplyTo, msg.ThreadRoot, msg.Portal)
+	content, err := withOwnerRelayHeader(&wa.Main.Bridge.Config.Relay, msg.Portal, msg.OrigSender, msg.Event, msg.Content)
+	if err != nil {
+		return nil, fmt.Errorf("failed to format message for relaying: %w", err)
+	}
+	waMsg, req, err := wa.Main.MsgConv.ToWhatsApp(ctx, wa.Client, msg.Event, content, msg.ReplyTo, msg.ThreadRoot, msg.Portal)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert message: %w", err)
 	}
@@ -284,7 +302,11 @@ func (wa *WhatsAppClient) HandleMatrixEdit(ctx context.Context, edit *bridgev2.M
 		return fmt.Errorf("failed to parse portal ID: %w", err)
 	}
 
-	waMsg, _, err := wa.Main.MsgConv.ToWhatsApp(ctx, wa.Client, edit.Event, edit.Content, nil, nil, edit.Portal)
+	content, err := withOwnerRelayHeader(&wa.Main.Bridge.Config.Relay, edit.Portal, edit.OrigSender, edit.Event, edit.Content)
+	if err != nil {
+		return fmt.Errorf("failed to format edit for relaying: %w", err)
+	}
+	waMsg, _, err := wa.Main.MsgConv.ToWhatsApp(ctx, wa.Client, edit.Event, content, nil, nil, edit.Portal)
 	if err != nil {
 		return fmt.Errorf("failed to convert message: %w", err)
 	}
